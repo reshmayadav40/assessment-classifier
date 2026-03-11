@@ -5,11 +5,7 @@ dotenv.config({ override: true });
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 
-const getModel = () => {
-  return genAI.getGenerativeModel({ model: "gemini-flash-latest" });
-};
-
-const model = getModel();
+const modelsToTry = ["gemini-flash-latest", "gemini-1.5-flash", "gemini-2.0-flash", "gemini-1.5-pro"];
 
 const generateQuestions = async (topics) => {
   const prompt = `
@@ -40,35 +36,34 @@ const generateQuestions = async (topics) => {
     Important: Ensure questions are clear, practical, and match the difficulty labels. Beginner questions should be accessible to anyone starting out.
   `;
 
-  try {
-    console.log(`Generating test for topics: ${topics.join(", ")}...`);
-    const result = await model.generateContent(prompt);
-    const response = await result.response;
-    const text = response.text();
-    
-    console.log("Raw Gemini Response received.");
-    
-    // Clean up potential markdown formatting from AI response
-    let jsonString = text.replace(/```json|```/g, "").trim();
-    
-    // If the response contains extra text before or after the JSON array
-    const jsonStart = jsonString.indexOf('[');
-    const jsonEnd = jsonString.lastIndexOf(']');
-    if (jsonStart !== -1 && jsonEnd !== -1) {
-      jsonString = jsonString.substring(jsonStart, jsonEnd + 1);
-    }
+  for (const modelName of modelsToTry) {
+    try {
+      console.log(`Generating test with ${modelName} for topics: ${topics.join(", ")}...`);
+      const model = genAI.getGenerativeModel({ model: modelName });
+      const result = await model.generateContent(prompt);
+      const response = await result.response;
+      const text = response.text();
+      
+      let jsonString = text.replace(/```json|```/g, "").trim();
+      const jsonStart = jsonString.indexOf('[');
+      const jsonEnd = jsonString.lastIndexOf(']');
+      if (jsonStart !== -1 && jsonEnd !== -1) {
+        jsonString = jsonString.substring(jsonStart, jsonEnd + 1);
+      }
 
-    const parsedData = JSON.parse(jsonString);
-    console.log(`Successfully generated ${parsedData.length} questions.`);
-    return parsedData;
-  } catch (error) {
-    console.error("Error generating questions with Gemini:");
-    console.error(error.message);
-    if (error.response) {
-      console.error(JSON.stringify(error.response.data, null, 2));
+      const parsedData = JSON.parse(jsonString);
+      console.log(`Successfully generated ${parsedData.length} questions using ${modelName}.`);
+      return parsedData;
+    } catch (error) {
+      if (error.message.includes("429") || error.message.includes("quota")) {
+        console.warn(`Quota limit hit for ${modelName}. Attempting fallback...`);
+        continue;
+      }
+      console.error(`Error with ${modelName}:`, error.message);
+      throw new Error(`AI Generation Failed: ${error.message}`);
     }
-    throw new Error(`AI Generation Failed: ${error.message}`);
   }
+  throw new Error("AI service is temporarily overloaded. Please try again in a few minutes.");
 };
 
 const evaluateDescriptiveAnswer = async (question, userAnswer, correctAnswer) => {
